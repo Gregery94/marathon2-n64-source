@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Marathon map viewer</title>
+<style>
+body{margin:0;background:#101312;color:#cfd8d3;font:15px/1.45 system-ui,sans-serif}
+main{max-width:1210px;margin:0 auto;padding:14px}
+#map{min-width:0;max-width:100%}label{min-width:0}
+.bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:0 0 10px}
+select,button{font:inherit;color:#e8efeb;background:#232a27;border:1px solid #45524c;border-radius:4px;padding:6px 12px}
+button{cursor:pointer}button:hover{background:#2f3934}button.main{background:#1f6b3f;border-color:#2f9259}button.main:hover{background:#278350}
+:focus-visible{outline:2px solid #6fdc9b;outline-offset:2px}
+#v{display:block;width:100%;aspect-ratio:605/348;background:#000;cursor:grab;touch-action:none}#v:active{cursor:grabbing}
+label{display:flex;gap:6px;align-items:center;max-width:100%}#old{margin:10px 0}#old[hidden]{display:none}#oldi{display:block;width:100%}
+#msg{min-height:1.5em;margin:10px 0;color:#8fe3b0}#msg.bad{color:#ffb09a}
+#msg,#info{overflow-wrap:anywhere}kbd{background:#232a27;border:1px solid #45524c;border-radius:3px;padding:0 5px;font:inherit}p{margin:6px 0}
+</style></head><body><main>
+<div class="bar"><label>Map <select id="map"></select></label>
+<label><input type="checkbox" id="solo"> solo levels too</label>
+<button id="next">Next start point</button>
+<label><input type="checkbox" id="items" checked> weapons and items</label>
+<label><input type="checkbox" id="balls"> skull balls</label>
+<label>Zoom (FOV) <input type="range" id="fov" min="30" max="120" step="1"> <output id="fovn"></output></label>
+<label><input type="checkbox" id="tilt" checked> tilt the camera (off: slide the view, as in the game)</label>
+<label>Brightness <input type="range" id="bright" min="0.5" max="3" step="0.05"> <output id="brightn"></output></label>
+<label>Colour <input type="range" id="colour" min="0" max="2" step="0.05"> <output id="colourn"></output></label>
+<label><input type="checkbox" id="clip"> fly through walls</label>
+<label><input type="checkbox" id="cmp" checked> show the picture there is now</label></div>
+<canvas id="v" width="605" height="348" tabindex="0" aria-label="View of the map"></canvas>
+<figure id="old" hidden><figcaption>The picture there is now:</figcaption><img id="oldi" alt="The map's picture as it is now"></figure>
+<div id="msg" role="status">Loading the maps...</div>
+<div class="bar"><button class="main" id="use">Use as map picture</button><button id="copy">Save a copy</button><span id="info"></span></div>
+<p><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, <kbd>E</kbd> up, <kbd>Q</kbd> down, <kbd>Shift</kbd> faster, <kbd>Ctrl</kbd> slower. Drag the picture or use the arrow keys to look around, mouse wheel to zoom. With "fly through walls" on you can also leave the map; from outside, you see in through the backs of the walls.</p>
+</main><script>
+const $=i=>document.getElementById(i),cv=$('v'),cx=cv.getContext('2d');
+let all=[],cur=null,c=null,pts=[],pi=0,busy=false,dirty=false,last=0,gen=0,room=null;const keys=new Set();
+const say=(t,bad)=>{$('msg').textContent=t;$('msg').className=bad?'bad':''};
+const get=async(u,o)=>{const r=await fetch(u,o);if(!r.ok)throw Error((await r.json()).error||r.status);return r};
+function fill(){const v=$('map').value;$('map').innerHTML='';for(const g of all){const o=document.createElement('optgroup');o.label=g.game;
+  for(const m of g.maps)if(m.multi||$('solo').checked){const e=document.createElement('option');e.value=g.g+'|'+m.i;e.textContent=m.name;o.append(e)}$('map').append(o)}
+  if([...$('map').options].some(e=>e.value===v))$('map').value=v}
+async function load(){const n=++gen,[g,i]=$('map').value.split('|');keys.clear();
+  try{const p=await(await get(`/starts?g=${g}&i=${i}`)).json();if(n!==gen)return;cur={g,i};pts=p;pi=0;go();old()}catch(e){say(e.message,1)}}
+function go(){c={...pts[pi]};
+  if(c.label==='saved view'){$('items').checked=c.items!==false;$('balls').checked=!!c.balls}
+  room=null;if(c.poly<0)$('clip').checked=true;
+  $('tilt').checked=!!c.tilt;zoom()
+  say(`${$('map').selectedOptions[0].textContent}: ${c.label} (${pi+1} of ${pts.length})`);dirty=true}
+const zoom=()=>{$('fov').value=c.fov;$('fovn').textContent=Math.round(c.fov)+'°';
+  for(const k of['bright','colour']){$(k).value=c[k]??1;$(k+'n').textContent=c[k]===undefined?'as saved':c[k].toFixed(2)}};
+async function old(){const u=cur;$('old').hidden=true;if(!$('cmp').checked||!u)return;try{const b=await(await get('/picture?'+new URLSearchParams(u))).blob();if(u!==cur)return;URL.revokeObjectURL($('oldi').src);$('oldi').src=URL.createObjectURL(b);$('old').hidden=false}catch(e){}}
+const qs=(m={})=>new URLSearchParams({...cur,x:c.x,y:c.y,z:c.z,poly:c.poly,yaw:c.yaw,pitch:c.pitch,fov:c.fov,items:+$('items').checked,balls:+$('balls').checked,first:c.bright===undefined?1:0,bright:c.bright??1,colour:c.colour??1,tilt:+$('tilt').checked,clip:+$('clip').checked,...m});
+function step(t){requestAnimationFrame(step);const dt=Math.min(.1,(t-last)/1000);if(!c||busy)return;last=t;
+  const h=k=>keys.has(k)?1:0,sp=(h('ShiftLeft')||h('ShiftRight')?9000:h('ControlLeft')?700:3000)*dt,a=c.yaw*Math.PI/180;
+  const f=(h('KeyW')-h('KeyS'))*sp,r=(h('KeyD')-h('KeyA'))*sp,u=(h('KeyE')-h('KeyQ'))*sp;
+  const ty=(h('ArrowRight')-h('ArrowLeft'))*80*dt,tp=(h('ArrowUp')-h('ArrowDown'))*50*dt;
+  if(ty||tp){c.yaw+=ty;c.pitch=Math.max(-60,Math.min(60,c.pitch+tp));dirty=true}
+  if(f||r||u)dirty=true;if(!dirty)return;
+  dirty=false;busy=true;const n=gen,at=c;
+  get('/frame?'+qs({dx:f*Math.cos(a)-r*Math.sin(a),dy:f*Math.sin(a)+r*Math.cos(a),dz:u})).then(async r=>{const v=JSON.parse(r.headers.get('X-View')),b=await createImageBitmap(await r.blob());
+    if(n!==gen||at!==c)return;cx.drawImage(b,0,0);Object.assign(c,{x:v.x,y:v.y,z:v.z,poly:v.poly});if(v.poly>=0)room={x:v.x,y:v.y,z:v.z,poly:v.poly};
+    $('info').textContent=(v.poly<0?'Outside the map. ':'')+(v.item?`Largest item: ${v.item}% of the width`:'No items in view')}).catch(e=>say(e.message==='Failed to fetch'?'The viewer has stopped: start map-viewer.bat again.':e.message,1)).finally(()=>busy=false)}
+async function save(to){if(!c)return;const m=$('map').selectedOptions[0].textContent;
+  if(to==='map'&&!confirm(`Replace the picture of ${m} with this view?`))return;keys.clear();
+  say('Saving...');try{const r=await(await get('/save?'+qs({to}),{method:'POST',headers:{'X-Viewer':'1'}})).json();say('Saved: '+r.saved);if(to==='map')old()}catch(e){say(e.message,1)}}
+const mine=/^(Key[WASDEQ]|Arrow|Shift|ControlLeft)/;
+addEventListener('keydown',e=>{if(!mine.test(e.code)||/SELECT|INPUT/.test(e.target.tagName)||e.metaKey||e.altKey)return;keys.add(e.code);if(document.activeElement!==cv)cv.focus({preventScroll:true});e.preventDefault()});
+addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>keys.clear());
+cv.addEventListener('pointerdown',e=>{cv.setPointerCapture(e.pointerId);cv.focus({preventScroll:true})});
+cv.addEventListener('pointermove',e=>{if(!e.buttons||!c)return;const k=c.fov/cv.clientWidth;c.yaw-=e.movementX*k;c.pitch=Math.max(-60,Math.min(60,c.pitch+e.movementY*k));dirty=true});
+cv.addEventListener('wheel',e=>{e.preventDefault();if(c){c.fov=Math.max(30,Math.min(120,c.fov+Math.sign(e.deltaY)*2));zoom();dirty=true}},{passive:false});
+$('map').onchange=()=>{load();cv.focus()};$('solo').onchange=()=>{const v=$('map').value;fill();if($('map').value!==v)load()};
+for(const i of['items','balls','tilt'])$(i).onchange=()=>{dirty=true;cv.focus()};
+$('cmp').onchange=old;
+// solid walls again while outside: back to the last room
+$('clip').onchange=()=>{if(!$('clip').checked&&c&&c.poly<0){if(room)c={...c,...room};else{pi=pts.findIndex(p=>p.poly>=0);go()}}dirty=true;cv.focus()};
+for(const k of['bright','colour']){$(k).oninput=()=>{if(c){c.bright??=1;c.colour??=1;c[k]=+$(k).value;zoom();dirty=true}};$(k).onchange=()=>cv.focus()}
+$('fov').oninput=()=>{if(c){c.fov=+$('fov').value;zoom();dirty=true}};$('fov').onchange=()=>cv.focus();
+$('next').onclick=()=>{if(pts.length){pi=(pi+1)%pts.length;go()}cv.focus()};$('use').onclick=()=>save('map');$('copy').onclick=()=>save('copy');
+get('/maps').then(r=>r.json()).then(a=>{all=a;fill();load();requestAnimationFrame(step)}).catch(e=>say(e.message,1));
+</script></body></html>

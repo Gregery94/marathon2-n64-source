@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Survival waves</title>
+<style>
+body{margin:0;background:#101312;color:#cfd8d3;font:15px/1.45 system-ui,sans-serif}
+.bar{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:12px 14px;background:#101312;border-bottom:1px solid #2b3430}
+select,button,input{font:inherit;color:#e8efeb;background:#232a27;border:1px solid #45524c;border-radius:4px;padding:5px 10px}
+input{width:3.6em;padding:5px 6px}
+button{cursor:pointer}button:hover:enabled{background:#2f3934}button:disabled{opacity:.45;cursor:default}
+button.main{background:#1f6b3f;border-color:#2f9259}button.main:hover:enabled{background:#278350}
+:focus-visible{outline:2px solid #6fdc9b;outline-offset:2px}
+#msg{color:#8fe3b0}#msg.bad{color:#ffb09a}
+p{margin:12px 14px;max-width:75ch}
+#rounds{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr));gap:14px;padding:4px 14px 30px;align-items:start}
+section{background:#181d1b;border:1px solid #2b3430;border-radius:6px;padding:10px 12px}
+h2{font-size:17px;margin:0;flex:1}.head{display:flex;gap:6px;align-items:center;margin-bottom:6px}.head button{padding:3px 8px}
+.a{display:grid;grid-template-columns:48px 1fr auto auto auto;gap:4px 8px;align-items:center;padding:4px 0;border-top:1px solid #2b3430}
+.a select{width:100%;min-width:0;padding:5px 6px}.a img{width:48px;height:48px;object-fit:scale-down}.a label{font-size:13px;color:#a9b5af}.a input{display:block;width:3.1em}.a button{padding:3px 8px}
+.foot{display:flex;flex-wrap:wrap;gap:8px;border-top:1px solid #2b3430;padding-top:8px}
+.sum{font-size:13px;color:#a9b5af;margin:6px 0 0}.over{color:#ffd24a}
+</style></head><body>
+<div class="bar"><label>Game <select id="g"><option value="inf">Marathon Infinity</option><option value="m2">Marathon 2</option></select></label>
+<label>Round 1 after <input id="first" type="number" min="1" max="599"> s</label><label>a new round every <input id="every" type="number" min="5" max="600"> s</label>
+<button id="add">Add a round</button><button id="undo" disabled>Undo</button><button class="main" id="save" disabled>Save</button><span id="msg" role="status">Loading...</span></div>
+<p><b>At least</b>: when a kill leaves fewer than this, another one beams in at once. <b>Refill to</b>: every 15 seconds they're brought back up to this many. (At least 4, refill to 6: six come in, the first two you kill aren't replaced until the refill, after that each kill is.) At most <span id="most"></span> aliens are alive at a time, whatever the numbers add up to. The last round goes on until everyone is dead. Saved waves are in the game from the next build.</p>
+<div id="rounds"></div>
+<script>
+const $=i=>document.getElementById(i);let D=null,hist=[],dirty=false,game='inf';
+const say=(t,bad)=>{$('msg').textContent=t;$('msg').className=bad?'bad':''};
+async function get(u,post){const r=await fetch(u,post===undefined?{}:{method:'POST',headers:{'X-Editor':'1'},body:JSON.stringify(post)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+const el=(t,o={},...k)=>{const e=Object.assign(document.createElement(t),o);e.append(...k);return e};
+const state=()=>({first:D.first,every:D.every,rounds:D.rounds});
+function change(f){hist.push(JSON.stringify(state()));if(hist.length>200)hist.shift();f();dirty=true;say('');draw()}
+const num=(v,lo,hi)=>Math.max(lo,Math.min(hi,Math.round(+v)||lo));
+function draw(){
+ $('undo').disabled=!hist.length;$('save').disabled=!dirty;$('first').value=D.first;$('every').value=D.every;$('most').textContent=D.most;$('add').disabled=D.rounds.length>=30;
+ const name=k=>(D.kinds.find(q=>q.kind==k)||{name:k}).name;
+ $('rounds').replaceChildren(...D.rounds.map((r,i)=>{
+  const n=i+1,btn=(t,label,f,off)=>{const b=el('button',{textContent:t,title:label,onclick:f,disabled:!!off});b.setAttribute('aria-label',label);return b};
+  const field=(a,k,t)=>{const e=el('input',{type:'number',min:1,max:D.most,value:a[k],onchange:()=>change(()=>{a[k]=num(e.value,1,D.most);if(k=='keep')a.top=Math.max(a.top,a.keep);else a.keep=Math.min(a.keep,a.top)})});return el('label',{textContent:t},e)};
+  // an alien can be in a round only once, so the ones it already has aren't offered
+  const swap=a=>{const e=el('select',{title:name(a.kind),onchange:()=>change(()=>{a.kind=e.value})},...D.kinds.filter(k=>k.kind==a.kind||!r.aliens.some(b=>b.kind==k.kind)).map(k=>el('option',{value:k.kind,textContent:k.name})));e.value=a.kind;e.setAttribute('aria-label',`Change ${name(a.kind)} in round ${n}`);return e};
+  const more=el('select',{onchange:()=>change(()=>r.aliens.push({kind:more.value,keep:2,top:4}))},el('option',{value:'',textContent:'Add an alien...'}),...D.kinds.filter(k=>!r.aliens.some(a=>a.kind==k.kind)).map(k=>el('option',{value:k.kind,textContent:k.name})));more.setAttribute('aria-label',`Add an alien to round ${n}`);
+  const hp=el('select',{onchange:()=>change(()=>{r.health=hp.value})},el('option',{value:'',textContent:'No health pickup'}),...D.health.map(h=>el('option',{value:h.item,textContent:h.name})));hp.value=r.health;hp.setAttribute('aria-label',`Health in round ${n}`);
+  const top=r.aliens.reduce((s,a)=>s+a.top,0),keep=r.aliens.reduce((s,a)=>s+a.keep,0),at=i?D.every*i:D.first,t=`${Math.floor(at/60)}:${String(at%60).padStart(2,'0')}`;
+  return el('section',{},el('div',{className:'head'},el('h2',{textContent:`Round ${n}`,title:`starts at ${t}`}),
+    btn('◀',`Move round ${n} earlier`,()=>change(()=>D.rounds.splice(i-1,0,...D.rounds.splice(i,1))),!i),btn('▶',`Move round ${n} later`,()=>change(()=>D.rounds.splice(i+1,0,...D.rounds.splice(i,1))),n==D.rounds.length),
+    btn('Copy',`Copy round ${n}`,()=>change(()=>D.rounds.splice(n,0,JSON.parse(JSON.stringify(r)))),D.rounds.length>=30),btn('Delete',`Delete round ${n}`,()=>change(()=>D.rounds.splice(i,1)),D.rounds.length<2)),
+   ...r.aliens.map((a,j)=>el('div',{className:'a'},el('img',{src:`/alien?g=${game}&k=${a.kind}`,alt:''}),swap(a),field(a,'keep','At least'),field(a,'top','Refill to'),btn('✕',`Take ${name(a.kind)} out of round ${n}`,()=>change(()=>r.aliens.splice(j,1))))),
+   el('div',{className:'foot'},more,hp),
+   el('p',{className:'sum'+(top>D.most?' over':''),style:'margin:6px 0 0',textContent:`Starts at ${t}. In all: at least ${keep}, refilled to ${top}`+(top>D.most?`: more than the ${D.most} that fit, so the last kinds may not all come.`:'.')}))}))}
+async function open(g){say('Loading...');try{D=await get('/waves?g='+g);game=g;$('g').value=g;hist=[];dirty=false;say('');draw()}catch(e){say(e.message,true)}}
+$('g').onchange=()=>{if(dirty&&!confirm('Leave without saving?')){$('g').value=game;return}open($('g').value)};
+$('first').onchange=()=>change(()=>{D.first=num($('first').value,1,Math.min(599,D.every-1))});
+$('every').onchange=()=>change(()=>{D.every=num($('every').value,5,600);D.first=Math.min(D.first,D.every-1)});
+$('add').onclick=()=>{change(()=>D.rounds.push(D.rounds.length?JSON.parse(JSON.stringify(D.rounds.at(-1))):{health:'',aliens:[]}));scrollTo(0,document.body.scrollHeight)};
+const undo=()=>{if(hist.length){Object.assign(D,JSON.parse(hist.pop()));dirty=true;say('');draw()}};$('undo').onclick=undo;
+$('save').onclick=async()=>{say('Saving...');try{await get('/save?g='+game,state());dirty=false;say('Saved. It\'s in the next build.');$('save').disabled=true}catch(e){say(e.message,true)}};
+addEventListener('keydown',e=>{if(e.ctrlKey&&e.key=='z'&&e.target.tagName!='INPUT'){e.preventDefault();undo()}});
+addEventListener('beforeunload',e=>{if(dirty)e.preventDefault()});
+open('inf');
+</script></body></html>

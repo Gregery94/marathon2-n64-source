@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>SMG editor</title>
+<style>
+body{margin:0;background:#101312;color:#cfd8d3;font:15px/1.45 system-ui,sans-serif}
+main{padding:14px;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:12px 16px}
+.bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;grid-column:1/-1}
+select,button{font:inherit;color:#e8efeb;background:#232a27;border:1px solid #45524c;border-radius:4px;padding:6px 12px}
+button{cursor:pointer}button:hover:enabled{background:#2f3934}button:disabled{opacity:.45;cursor:default}
+button.main{background:#1f6b3f;border-color:#2f9259}button.main:hover:enabled{background:#278350}
+:focus-visible{outline:2px solid #6fdc9b;outline-offset:2px}
+#m{display:block;width:100%;height:calc(100vh - 150px);min-height:380px;background:#070909;cursor:grab;touch-action:none}
+#v{display:block;width:100%;aspect-ratio:605/348;background:#000;cursor:grab;touch-action:none}
+#msg{min-height:1.5em;color:#8fe3b0}#msg.bad{color:#ffb09a}
+ul{list-style:none;margin:10px 0;padding:0}li button{width:100%;text-align:left;margin:0 0 4px}li button.on{border-color:#ffd24a}
+kbd{background:#232a27;border:1px solid #45524c;border-radius:3px;padding:0 5px;font:inherit}p{margin:6px 0}
+.key{display:inline-block;width:11px;height:11px;border-radius:50%;margin:0 4px 0 10px}
+#menu{position:fixed;z-index:9;background:#1a201d;border:1px solid #45524c;border-radius:6px;padding:8px;min-width:200px;box-shadow:0 6px 24px #000a}#menu[hidden],#menu [hidden]{display:none}#who{padding:2px 6px 8px;color:#8fe3b0}#menu button,#menu select{width:100%;text-align:left}
+summary{cursor:pointer;font-weight:600}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:3px 8px 3px 0;font-weight:400}th{color:#93a39b}td select,td button{padding:2px 6px}tr.on td:first-child{color:#ffd24a}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}#m{height:60vh}}
+</style></head><body><main>
+<div class="bar"><label>Level <select id="lv"></select></label>
+<label>A click places <select id="kind"><option value="NOTHING">nothing</option></select></label>
+<button id="gun">Add a gun</button>
+<button id="del" disabled>Delete</button><button id="one" disabled>Put back</button><button id="all" disabled>Delete all magazines</button><button id="alle" disabled>Delete all enemies</button><button id="back" disabled>Put the level's own back</button><label>How many here <select id="n" disabled></select></label>
+<button id="up" disabled>Up a floor</button><button id="fl" disabled>Down a floor</button><button id="turn" disabled>Turn</button><button id="late" disabled>Beam in later</button><button id="undo" disabled>Undo</button><button class="main" id="save" disabled>Save</button><span id="msg" role="status">Loading...</span></div>
+<canvas id="m" tabindex="0" aria-label="Map of the level"></canvas>
+<section><canvas id="v" width="605" height="348" tabindex="0" aria-label="View of the place"></canvas>
+<p><span class="key" style="background:#2fd4ff;margin-left:0"></span>magazines<span class="key" style="background:#ffd24a"></span>gun<span class="key" style="background:#ff5fa8"></span>your other weapons, ammo and power-ups<span class="key" style="background:#ff8a1f"></span>your enemy, and where it looks<span class="key" style="background:#9a7bff"></span>the level's own items (a diamond: a key item)<span class="key" style="background:#a39a86"></span>scenery</p>
+<p><span class="key" style="background:#ff3b30;margin-left:0"></span>monster<span class="key" style="background:#a6e84a"></span>BOB or S'pht'Kr ally<span class="key" style="background:#fff;border-radius:0;clip-path:polygon(0 0,100% 50%,0 100%)"></span>player start (the game picks one). A ring: beams in later</p>
+<p><span class="key" style="background:#e0c04a;margin-left:0;border-radius:0"></span>zone that wakes monsters as you step in<span class="key" style="background:#e05ad0;border-radius:0"></span>zone that also beams in those with a ring<span class="key" style="background:#3a9cff;border-radius:0"></span>zone that beams in items with a ring. A brown door is one you open by hand, a <span class="key" style="background:#d13b30;margin-left:0;border-radius:0"></span>red one is locked. With "A click places" on nothing, click a zone to see how far it reaches (blue). Monsters also wake by seeing or hearing you.</p>
+<p id="cnt"></p>
+<ul id="list"></ul>
+<details open><summary>What comes back while you play</summary>
+<p><b>Kept alive:</b> with fewer than this many left, more come in. <b>Extras:</b> this many more in all, one now and then. 0 and 0: none come back. They appear at one of that kind's starting spots on the map, if it's free, in view or not.</p>
+<table><thead><tr><th>Kind</th><th>At the start</th><th>Kept alive</th><th>Extras</th><th></th></tr></thead><tbody id="comes"></tbody></table></details>
+<p><b>Doors:</b> right-click a door to lock it, or to unlock it again. Nobody can open a locked one by hand, aliens neither; a switch that opens it still does.</p>
+<p><b>Map:</b> to add something, choose it in A click places (a magazine, another weapon, ammo, a power-up or an enemy), then click a free place; How many here makes it more of them. Drag a dot to move it, click one to see it, <kbd>Del</kbd> or <kbd>Ctrl</kbd>+<kbd>X</kbd> takes it away, <kbd>Ctrl</kbd>+<kbd>C</kbd> copies it and <kbd>Ctrl</kbd>+<kbd>V</kbd> puts the copy where the mouse is, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes. Beam in later: a magazine or gun isn't there until you step in a zone for items. Where rooms lie over each other it goes on the top one: <kbd>F</kbd> puts it a floor down, <kbd>R</kbd> a floor up. <kbd>R</kbd> with the mouse over an enemy or ally turns it, <kbd>T</kbd> the one that's picked. The level's own monsters (the small red and green dots) can be dragged, turned and deleted too (a small cross stays: click it, then Put back). The level's items, scenery and player starts can be dragged too, not deleted. Keep key items (diamonds) where you can get without the item itself. The game picks one of the player starts by chance, so move them all. Right-click any enemy to replace it with another kind. Drag the map to slide it, wheel to zoom.</p>
+<p><b>View:</b> drag to look round; <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> or the arrows to walk. Click the map with <kbd>Shift</kbd> to stand there.</p>
+<p>Save writes the level's spots; they're in the game from the next build, in New Game + only.</p></section>
+</main>
+<div id="menu" hidden><div id="who"></div><button id="rep">Replace...</button><select id="with" size="14" aria-label="Replace with" hidden></select><p id="nobob">BOBs can't be replaced.</p><button id="mlock" hidden>Lock</button><button id="mlate">Beam in later</button><button id="mdel">Delete</button><button id="mone">Put back</button></div><script>
+const $=i=>document.getElementById(i),M=$('m'),V=$('v'),mc=M.getContext('2d'),vc=V.getContext('2d');
+// trigger zones (polygon types, map.h): stepping in wakes what's in reach, through rooms that join, up to a zone border
+const WAKES=13,BEAMS=[14,15],BORDER=11,ITEMS=16,trigger=p=>p.t==WAKES||p.t==ITEMS||BEAMS.includes(p.t);
+let zone=null;   // the trigger clicked: what it reaches
+function joined(k){const seen=new Set([k]),q=[k];while(q.length)for(const n of L.polys[q.pop()].adj)if(n>=0&&!seen.has(n)&&L.polys[n].t!=BORDER){seen.add(n);q.push(n)}return seen}
+// where something that beams in later ever comes: what any of the zones for items reaches
+const comesIn=p=>{if(!L.brings){L.brings=new Set;L.polys.forEach((q,k)=>{if(q.t==ITEMS&&!L.brings.has(k))joined(k).forEach(n=>L.brings.add(n))})}return L.brings.has(p)};
+function reach(k){const seen=joined(k);
+ if(L.polys[k].t==ITEMS){const mine=spots.filter(s=>s.late&&!key(s)&&seen.has(s.poly)).reduce((n,s)=>n+s.count,0),its=L.keys.filter(q=>{const s=spots.find(t=>key(t)&&t.obj==q.obj)||q;return q.cls==2&&s.late&&seen.has(s.poly)}).length;zone={k,seen};return say(`Stepping in here beams in ${its||'none'} of the level's items and ${mine||'none'} of yours.`)}
+ const who=L.monsters.filter(m=>{const s=spots.find(t=>t.what=='OWN'&&t.obj==m.obj);return!(s&&s.gone)&&seen.has((s||m).poly)}),beams=BEAMS.includes(L.polys[k].t),late=who.filter(m=>m.late).length;
+ zone={k,seen};say(`Stepping in here wakes ${who.length-late||'no'} monster${who.length-late==1?'':'s'}`+(beams?` and beams in ${late||'none'} (with a ring)`:late?`; the ${late} with a ring in reach need another zone`:'')+'.')}
+let L=null,cur=0,spots=[],sends=[],locked=[],sel=-1,hist=[],dirty=false,cam=null,z=1,ox=0,oy=0,add=null;
+const say=(t,bad)=>{$('msg').textContent=t;$('msg').className=bad?'bad':''};
+async function get(u,post){const r=await fetch(u,post===undefined?{}:{method:'POST',headers:{'X-Editor':'1'},body:JSON.stringify(post)});if(!r.ok)throw Error((await r.json()).error);return r}
+// OWN: one of the level's own monsters, moved; still: only picked so far (not saved, gone when something else is picked)
+const ally=s=>s.type==36||s.type==37,own1=s=>s.what=='OWN'&&own(s).bob,key=s=>s.what=='KEY',keyOf=s=>L.keys.find(q=>q.obj==s.obj),start=s=>key(s)&&keyOf(s).cls==3,turns=s=>foe(s)||start(s);   // (S'pht'Kr on your side, BOBs)
+const thingOf=s=>L.things.find(q=>q.type==s.type);
+const foe=s=>s.what=='ENEMY'||s.what=='OWN',own=s=>L.monsters.find(q=>q.obj==s.obj),kind=s=>s.what=='OWN'&&s.type==own(s).type?own(s):L.kinds.find(k=>k.type==s.type),label=s=>s.what=='OWN'?kind(s).name+(s.gone?", the level's own, deleted":s.still?", the level's own":s.type!=own(s).type?`, in place of the level's ${own(s).name}`:", the level's own, moved"):s.what=='ENEMY'?kind(s).name:key(s)?keyOf(s).name+(s.still?", the level's own":", the level's own, moved")+(s.late?', beamed in later':''):s.what=='ITEM'?(s.count>1?s.count+' x ':'')+thingOf(s).name+(s.late?', beamed in later':''):(s.what=='GUN'?'SMG':s.count+(s.count>1?' magazines':' magazine'))+(s.late?', beamed in later':'');
+// what comes back while the level's played: a row for each kind it has, as set here or as the level says
+function comes(){
+ const t=$('comes');t.replaceChildren();if(!L)return;
+ for(const k of L.comes){const s=sends.find(q=>q.type==k.type),v=s||k,r=t.insertRow();r.className=s?'on':'';r.insertCell().textContent=k.name;r.insertCell().textContent=k.start;
+  for(const w of['kept','extras']){const e=document.createElement('select');e.setAttribute('aria-label',`${k.name}: ${w=='kept'?'kept alive':'extras'}`);
+   for(const n of[...new Set([...Array(21).keys(),25,30,40,k[w],v[w]])].filter(n=>n>=0).sort((a,b)=>a-b))e.add(new Option(n,n));if(w=='extras')e.add(new Option('no end',-1));
+   e.value=v[w];e.onchange=()=>{keep();const n={type:k.type,kept:v.kept,extras:v.extras,[w]:+e.value};sends=sends.filter(q=>q.type!=k.type);if(n.kept!=k.kept||n.extras!=k.extras)sends.push(n);say('Changed.');sync()};r.insertCell().append(e)}
+  const c=r.insertCell();if(s){const b=document.createElement('button');b.textContent="The level's";b.onclick=()=>{keep();sends=sends.filter(q=>q.type!=k.type);say('As the level has it.');sync()};c.append(b)}}}
+function sync(){
+ comes();
+ if(sel<0)spots=spots.filter(s=>!s.still);
+ $('save').disabled=!dirty;$('undo').disabled=!hist.length;const c=spots[sel],foes=spots.filter(s=>s.what=='ENEMY');$('up').disabled=!(c&&c.floor>1);$('fl').disabled=!(c&&c.floor<c.floors);$('del').disabled=!c||key(c);$('n').disabled=!c||foe(c)||key(c);$('late').disabled=!c||foe(c)||(key(c)&&(c.still||!keyOf(c).late));$('late').textContent=c&&c.late?'There at the start':'Beam in later';$('turn').disabled=!c||!turns(c)||!!c.gone;if(c&&c.gone)for(const b of['del','up','fl'])$(b).disabled=true;$('one').disabled=!(c&&(c.what=='OWN'||key(c))&&!c.still);const keys=spots.some(s=>key(s)&&!s.still),moved=spots.filter(s=>s.what=='OWN'&&!s.still&&!s.gone).length,gone=spots.filter(s=>s.gone).length;$('back').disabled=!moved&&!gone&&!keys&&!locked.length;$('all').disabled=!spots.some(s=>s.what=='MAGAZINES');$('alle').disabled=!foes.length;if(c)$('n').value=c.count;
+ const made=spots.filter(s=>s.what=='OWN').concat(foes),sets=L?[...new Set(made.map(kind).filter(k=>k.new).map(k=>k.set))]:[],fresh=sets.map(n=>kind(made.find(s=>kind(s).set==n)).name.split(',')[0]);$('cnt').textContent=L?`Enemies: ${foes.length} of yours, ${L.monsters.length} of the level's own`+(moved?`, ${moved} moved or replaced`:'')+(gone?`, ${gone} deleted.`:'.')+(fresh.length?` New to this level: ${fresh.join('; ')}.`+(sets.length>3?` Only 3 new kinds fit in memory: the game keeps ${fresh.slice(0,3).join(', ')}, the others become the level's own aliens.`:''):'')+(locked.length?` Locked doors: ${doorsIn().length}.`:''):'';
+ $('gun').textContent=add=='GUN'?'Click the map...':'Add a gun';
+ $('list').replaceChildren(...spots.flatMap((s,i)=>{const l=document.createElement('li'),b=document.createElement('button');b.textContent=`${i+1}. ${label(s)}, polygon ${s.poly}`+(bad(s).length?' - '+bad(s).join(', '):'');b.className=i==sel?'on':'';b.onclick=()=>pick(i);l.append(b);return l}));
+ draw()}
+// what's wrong with a place: the server's list, and an enemy in another's way
+const bad=s=>s.still||s.gone?[]:(key(s)&&keyOf(s).cls==1?[]:s.wrong||[]).concat(s.late&&!comesIn(s.poly)?['no zone for items reaches it: it never comes']:[],foe(s)&&(L.monsters.some(q=>!q.late&&!spots.some(t=>t.what=='OWN'&&t.obj==q.obj)&&Math.hypot(q.x-s.x,q.y-s.y)<q.r+kind(s).r)||spots.some(q=>q!=s&&foe(q)&&!q.gone&&!(q.what=='OWN'&&own(q).late)&&q.poly==s.poly&&Math.hypot(q.x-s.x,q.y-s.y)<kind(q).r+kind(s).r))?['too close to another monster']:[]);
+// a door, with the pieces it joins (many are two halves); the locked ones as whole doors
+const opens=k=>!!L.doors[k];
+function door(k){const seen=new Set([k]),q=[k];while(q.length)for(const n of L.polys[q.pop()].adj)if(n>=0&&!seen.has(n)&&opens(n)){seen.add(n);q.push(n)}return[...seen]}
+function doorsIn(){const left=new Set(locked),o=[];while(left.size){const d=door([...left][0]);o.push(d);d.forEach(k=>left.delete(k))}return o}
+function lockDoor(k){keep();const d=door(k),on=!locked.includes(k);locked=on?[...new Set([...locked,...d])]:locked.filter(n=>!d.includes(n));say(on?'Locked: it can\'t be opened by hand.':'Unlocked: as the level has it.');sync()}
+function keep(){hist.push(JSON.stringify([spots,sends,locked]));if(hist.length>100)hist.shift();dirty=true}
+const sx=x=>(x-ox)*z,sy=y=>(y-oy)*z;
+function draw(){
+ const d=devicePixelRatio||1,w=M.clientWidth,h=M.clientHeight;if(M.width!=Math.round(w*d)||M.height!=Math.round(h*d)){M.width=Math.round(w*d);M.height=Math.round(h*d)}
+ mc.setTransform(d,0,0,d,0,0);mc.clearRect(0,0,w,h);if(!L)return;
+ for(const p of L.order){mc.beginPath();p.p.forEach((q,i)=>mc[i?'lineTo':'moveTo'](sx(q[0]),sy(q[1])));mc.closePath();
+  const t=(p.f-L.lo)/(L.hi-L.lo||1);const n=L.polys.indexOf(p);mc.fillStyle=locked.includes(n)?'#d13b30':opens(n)?'#6b5526':p.t==5?'#3b3420':`hsl(150 18% ${7+t*17}%)`;mc.fill();
+  if(zone&&zone.seen.has(n)){mc.fillStyle='#8fb7ff38';mc.fill()}if(trigger(p)){mc.fillStyle=p.t==WAKES?'#e0c04a66':p.t==ITEMS?'#3a9cff66':'#e05ad066';mc.fill();if(zone&&zone.k==n){mc.lineWidth=2;mc.strokeStyle='#fff';mc.stroke()}}}
+ for(const wall of[false,true]){mc.beginPath();mc.strokeStyle=wall?'#3fae6d':'#233a2e';mc.lineWidth=wall?1.4:1;
+  for(const p of L.polys)p.p.forEach((q,i)=>{if((p.adj[i]<0)!=wall)return;const r=p.p[(i+1)%p.p.length];mc.moveTo(sx(q[0]),sy(q[1]));mc.lineTo(sx(r[0]),sy(r[1]))});mc.stroke()}
+ const dot=(x,y,r,c,o)=>{mc.beginPath();mc.arc(sx(x),sy(y),r,0,7);mc.fillStyle=c;mc.fill();if(o){mc.lineWidth=2.5;mc.strokeStyle=o;mc.stroke()}};
+ L.monsters.forEach(q=>{const c=q.bob||ally(q)?'#a6e84a':'#ff3b30',s=spots.find(t=>t.what=='OWN'&&t.obj==q.obj);
+  if(s&&s.gone){const X=sx(q.x),Y=sy(q.y);mc.beginPath();mc.moveTo(X-3,Y-3);mc.lineTo(X+3,Y+3);mc.moveTo(X+3,Y-3);mc.lineTo(X-3,Y+3);mc.lineWidth=1.5;mc.strokeStyle=c+'99';mc.stroke();return}   // (deleted: a small cross)
+  if(s&&!s.still){mc.beginPath();mc.moveTo(sx(q.x),sy(q.y));mc.lineTo(sx(s.x),sy(s.y));mc.setLineDash([4,4]);mc.lineWidth=1;mc.strokeStyle=c;mc.stroke();mc.setLineDash([]);return}   // (from where it was)
+  if(!q.late)return dot(q.x,q.y,2.6,c);mc.beginPath();mc.arc(sx(q.x),sy(q.y),2.6,0,7);mc.lineWidth=1.2;mc.strokeStyle=c;mc.stroke()});
+ const arrow=(q,X,Y)=>{const a=q.facing*Math.PI/180,t=(r,b)=>[X+r*Math.cos(a+b),Y+r*Math.sin(a+b)];mc.beginPath();mc.moveTo(...t(9,0));mc.lineTo(...t(6,2.4));mc.lineTo(...t(6,-2.4));mc.closePath();mc.fillStyle='#fff';mc.fill();mc.lineWidth=1;mc.strokeStyle='#000';mc.stroke()};
+ L.keys.forEach(q=>{const s=spots.find(t=>key(t)&&t.obj==q.obj),X=sx(q.x),Y=sy(q.y);if(s&&!s.still){mc.beginPath();mc.moveTo(X,Y);mc.lineTo(sx(s.x),sy(s.y));mc.setLineDash([4,4]);mc.lineWidth=1;mc.strokeStyle='#c9b8ff';mc.stroke();mc.setLineDash([]);return}
+  if(q.cls==3)return arrow(q,X,Y);if(q.cls==1)return dot(q.x,q.y,2.2,'#a39a86');
+  if(q.type<24){if(!q.late)return dot(q.x,q.y,3,'#9a7bff');mc.beginPath();mc.arc(X,Y,3,0,7);mc.lineWidth=1.2;mc.strokeStyle='#9a7bff';mc.stroke();return}
+  mc.beginPath();mc.moveTo(X,Y-7);mc.lineTo(X+7,Y);mc.lineTo(X,Y+7);mc.lineTo(X-7,Y);mc.closePath();mc.fillStyle=q.late?'#9a7bff50':'#9a7bff';mc.fill();mc.lineWidth=1.5;mc.strokeStyle='#fff';mc.stroke()});   // (key items: a diamond)
+ if(cam){const a=cam.yaw*Math.PI/180;mc.beginPath();mc.moveTo(sx(cam.x),sy(cam.y));mc.arc(sx(cam.x),sy(cam.y),34,a-.74,a+.74);mc.closePath();mc.fillStyle='#8fe3b055';mc.fill()}
+ spots.forEach((s,i)=>{if(s.gone){if(i==sel){mc.beginPath();mc.arc(sx(s.x),sy(s.y),9,0,7);mc.lineWidth=2;mc.strokeStyle='#fff';mc.stroke()}return}const tone=own1(s)||ally(s)?'#a6e84a':s.what=='OWN'?'#ff3b30':start(s)?'#fff':'#ff8a1f';if(turns(s)){const a=s.facing*Math.PI/180;mc.beginPath();mc.moveTo(sx(s.x),sy(s.y));mc.lineTo(sx(s.x)+18*Math.cos(a),sy(s.y)+18*Math.sin(a));mc.lineWidth=3;mc.strokeStyle=tone;mc.stroke()}
+  const c=foe(s)?tone:key(s)?(start(s)?'#fff':keyOf(s).cls==1?'#a39a86':'#9a7bff'):s.what=='GUN'?'#ffd24a':s.what=='ITEM'?'#ff5fa8':'#2fd4ff';dot(s.x,s.y,i==sel?9:7,s.late?c+'50':c,i==sel?'#fff':bad(s).length?'#ffb09a':s.late?c:0);mc.fillStyle='#fff';mc.font='12px system-ui';mc.fillText(i+1+(s.count>1?` (${s.count})`:''),sx(s.x)+11,sy(s.y)+4)})}
+function fit(){const a=L.polys.flatMap(p=>p.p),X=a.map(q=>q[0]),Y=a.map(q=>q[1]),x0=Math.min(...X),x1=Math.max(...X),y0=Math.min(...Y),y1=Math.max(...Y);
+ z=.94*Math.min(M.clientWidth/(x1-x0),M.clientHeight/(y1-y0));ox=(x0+x1)/2-M.clientWidth/2/z;oy=(y0+y1)/2-M.clientHeight/2/z}
+let busy=false,again=false,steps=[0,0];
+async function look(){   // one picture at a time, the newest asked for
+ if(!cam)return;if(busy){again=true;return}busy=true;const lv=cur;
+ try{do{again=false;const asked=cam,c={...cam,dx:steps[0],dy:steps[1]};steps=[0,0];const r=await get('/frame?i='+cur,{cam:c,spots});const n=JSON.parse(r.headers.get('X-View')),im=await createImageBitmap(await r.blob());
+  if(lv!=cur)break;if(asked!=cam){again=true;continue}cam.x=n.x;cam.y=n.y;cam.poly=n.poly;if(c.stand){cam.yaw=n.yaw;cam.pitch=n.pitch;delete cam.stand}vc.drawImage(im,0,0);draw()}while(again)}catch(e){say(e.message,1)}busy=false;if(again||lv!=cur)look()}
+function pick(i,stay){const s0=spots[i];spots=spots.filter(s=>!s.still||s==s0);i=s0?spots.indexOf(s0):-1;sel=i;add=null;sync();if(i<0||stay)return;
+ const s=spots[i];steps=[0,0];cam={x:s.x,y:s.y,poly:s.poly,yaw:0,pitch:0,stand:1};look()}   // (the server picks where to stand)
+async function place(s,go){const r=await(await get(`/where?i=${cur}&x=${s.x}&y=${s.y}&near=${s.poly??-1}&type=${foe(s)?s.type:-1}${go?'&go='+go:''}`)).json();if(r.poly<0)return false;s.poly=r.poly;s.wrong=r.wrong;s.floors=r.floors;s.floor=r.floor;return true}
+const floors=s=>s.floors>1?` ${s.floors} floors here, it's on number ${s.floor} from the top (R up, F down).`:'';
+async function floor(go){const s=spots[sel],lv=cur;if(!s||s.gone||drag)return;if(go=='up'?!(s.floor>1):!(s.floor<s.floors))return say(s.floors>1?`That's the ${go=='up'?'top':'lowest'} floor here.`:'Only one floor here.');keep();delete s.still;await place(s,go);if(lv!=cur)return;say((bad(s).length?'Careful: '+bad(s).join(', ')+'.':'Moved.')+floors(s),bad(s).length);pick(spots.indexOf(s))}
+async function open(i){
+ if(dirty&&!confirm('Leave this level without saving its changes?')){$('lv').value=cur;return}
+ say('Loading...');try{const l=await(await get('/level?i='+i)).json();if(!l.comes||!l.kinds||!l.keys||!l.doors||!l.things||l.monsters.some(q=>Array.isArray(q)))throw Error('The editor has new parts: close its window (SMG editor) and start smg-editor.bat again.');cur=i;L=l;L.order=[...l.polys].sort((a,b)=>a.f-b.f);L.lo=Math.min(...L.polys.map(p=>p.f));L.hi=Math.max(...L.polys.map(p=>p.f));
+ spots=l.spots;sends=l.sends;locked=l.locked;zone=null;hist=[];dirty=false;sel=-1;add=null;cam=null;const ks=$('kind'),was=ks.value;ks.replaceChildren(new Option('nothing','NOTHING'),new Option('an SMG magazine','MAGAZINES'));for(const gun of[1,0,2]){const g=document.createElement('optgroup');g.label=['Ammo','Weapons','Power-ups'][gun];l.things.filter(q=>q.gun==gun).forEach(q=>g.append(new Option(q.name,'ITEM'+q.type)));ks.append(g)}for(const fresh of[false,true]){const g=document.createElement('optgroup');g.label=fresh?'Enemies new to this level (3 kinds at most)':'Enemies like the level\'s own';l.kinds.filter(k=>k.new==fresh).forEach(k=>g.append(new Option(k.name,k.type)));if(g.children.length)ks.append(g)}ks.value=was;if(ks.selectedIndex<0)ks.value='NOTHING';
+ await Promise.all(spots.map(s=>place(s)));fit();say('');if(spots.length)pick(0);else{const s=L.starts[0];if(s){const q={x:s[0],y:s[1]};await place(q);cam={x:q.x,y:q.y,poly:q.poly,yaw:0,pitch:0};look()}sync()}}catch(e){say(e.message,1)}}
+const at=e=>{const r=M.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]},wx=x=>Math.round(x/z+ox),wy=y=>Math.round(y/z+oy);
+let drag=null;
+// the spot at a place on the map, or one of the level's own (picked: a spot of its own, till it's changed); -1: none
+function hit(x,y){
+ let b=-1,bd=14;spots.forEach((s,i)=>{const d=Math.hypot(sx(s.x)-x,sy(s.y)-y);if(d<bd){bd=d;b=i}});
+ // (closer to the level's own: they're small and there may be many)
+ let o=null;bd=Math.min(bd,8);L.monsters.forEach(q=>{if(spots.some(s=>s.what=='OWN'&&s.obj==q.obj))return;const d=Math.hypot(sx(q.x)-x,sy(q.y)-y);if(d<bd){bd=d;o=q}});
+ if(o){spots.push({what:'OWN',obj:o.obj,type:o.type,count:1,x:o.x,y:o.y,poly:o.poly,facing:o.facing,still:true});b=spots.length-1}
+ if(b<0||spots[b].what!='OWN'||!spots[b].still){o=null;bd=b<0?8:Math.min(8,Math.hypot(sx(spots[b].x)-x,sy(spots[b].y)-y));L.keys.forEach(q=>{if(spots.some(s=>key(s)&&s.obj==q.obj))return;const d=Math.hypot(sx(q.x)-x,sy(q.y)-y);if(d<bd){bd=d;o=q}});
+  if(o){spots.push({what:'KEY',obj:o.obj,type:o.type,count:1,x:o.x,y:o.y,poly:o.poly,facing:o.facing,late:!!o.late,still:true});b=spots.length-1}}
+ return b}
+const shut=()=>{$('menu').hidden=true};
+M.oncontextmenu=e=>{e.preventDefault();shut();if(!L||drag)return;const b=hit(...at(e)),s=spots[b];if(!s)return doorMenu(e);$('mlock').hidden=true;pick(b);const thing=!foe(s);$('mlate').hidden=!thing||$('late').disabled;$('mlate').textContent=$('late').textContent;
+ if(thing){$('who').textContent=label(s);for(const h of['rep','with','nobob'])$(h).hidden=true;$('mdel').hidden=key(s);$('mone').hidden=!key(s)||!!s.still;const m=$('menu');m.hidden=false;m.style.left=Math.max(4,Math.min(e.clientX,innerWidth-m.offsetWidth-8))+'px';m.style.top=Math.max(4,Math.min(e.clientY,innerHeight-m.offsetHeight-8))+'px';return}
+ $('who').textContent=label(s);$('with').hidden=true;const no=s.what=='OWN'&&own(s).bob;$('rep').hidden=no;$('nobob').hidden=!no;$('mdel').hidden=!!s.gone;$('mone').hidden=s.what!='OWN'||!!s.still;
+ const w=$('with');w.replaceChildren();if(s.what=='OWN')w.append(new Option(own(s).name+" (the level's)",own(s).type));
+ for(const fresh of[false,true]){const g=document.createElement('optgroup');g.label=fresh?'New to this level (3 kinds at most)':"Like the level's own";L.kinds.filter(k=>k.new==fresh&&!(s.what=='OWN'&&k.type==own(s).type)).forEach(k=>g.append(new Option(k.name,k.type)));if(g.children.length)w.append(g)}
+ w.value=s.type;const m=$('menu');m.hidden=false;m.style.left=Math.max(4,Math.min(e.clientX,innerWidth-m.offsetWidth-8))+'px';m.style.top=Math.max(4,Math.min(e.clientY,innerHeight-m.offsetHeight-8))+'px';if(!no)$('rep').focus()};
+// a right click on a free place: the door there, if there's one
+async function doorMenu(e){const[x,y]=at(e),lv=cur,q={x:wx(x),y:wy(y)};if(!await place(q)||lv!=cur||L.polys[q.poly].t!=5)return;
+ if(!(q.poly in L.doors))return say("That's a lift, not a door.");if(!opens(q.poly))return say("That door doesn't open by hand anyway: only a switch or the like opens it.");
+ pick(-1);const is=locked.includes(q.poly),m=$('menu');$('who').textContent=is?'Door, locked':'Door';for(const h of['rep','with','nobob','mlate','mdel','mone'])$(h).hidden=true;const b=$('mlock');b.hidden=false;b.textContent=is?'Unlock':'Lock';b.onclick=()=>{shut();if(lv==cur)lockDoor(q.poly)};
+ m.hidden=false;m.style.left=Math.max(4,Math.min(e.clientX,innerWidth-m.offsetWidth-8))+'px';m.style.top=Math.max(4,Math.min(e.clientY,innerHeight-m.offsetHeight-8))+'px';b.focus()}
+$('rep').onclick=()=>{$('with').hidden=false;$('rep').hidden=true;const m=$('menu');m.style.top=Math.max(4,Math.min(m.offsetTop,innerHeight-m.offsetHeight-8))+'px';$('with').focus()};
+async function swap(){const s=spots[sel],t=+$('with').value,lv=cur;shut();if(!s||!foe(s)||(t==s.type&&!s.gone))return;
+ keep();s.type=t;delete s.still;delete s.gone;const o=s.what=='OWN'&&own(s);if(o&&t==o.type&&s.x==o.x&&s.y==o.y&&s.poly==o.poly&&s.facing==o.facing)s.still=true;
+ await place(s);if(lv!=cur)return;say(bad(s).length?'Replaced. Careful: '+bad(s).join(', ')+'.':'Replaced.',bad(s).length);const i=spots.indexOf(s);if(i>=0)pick(i)}
+$('with').onclick=e=>{if(e.target.tagName=='OPTION')swap()};$('with').onkeydown=e=>{if(e.key=='Enter'){e.preventDefault();swap()}};
+addEventListener('pointerdown',e=>{if(!$('menu').contains(e.target))shut()},true);addEventListener('keydown',e=>{if(e.key=='Escape')shut()});M.addEventListener('wheel',shut,{passive:true});
+M.onpointerdown=async e=>{if(!L||e.button)return;const[x,y]=at(e);M.setPointerCapture(e.pointerId);
+ if(e.shiftKey){const q={x:wx(x),y:wy(y)};if(await place(q)){cam={yaw:0,pitch:0,...cam,x:q.x,y:q.y,poly:q.poly};look()}return}
+ let b=hit(x,y);
+ if(b>=0){const s=spots[b];pick(b,true);b=spots.indexOf(s);if(s.still&&s.floors===undefined)place(s).then(()=>{if(!drag)sync()});drag={was:dirty,i:b,from:{...spots[b]},x,y,moved:false}}else drag={i:-1,x,y,ox,oy,moved:false}};
+async function put(x,y){   // a click on a free place: one magazine or enemy, or the gun if that's asked for
+ const lv=cur,k=$('kind').value;if(!add&&k=='NOTHING'){   // (lets go of what was picked; a trigger zone: what it reaches)
+  zone=null;say('');const q={x:wx(x),y:wy(y)};if(await place(q)&&lv==cur&&trigger(L.polys[q.poly]))reach(q.poly);return pick(-1)}
+ const s={what:add||(k=='MAGAZINES'?k:k.startsWith('ITEM')?'ITEM':'ENEMY'),count:1,x:wx(x),y:wy(y)};
+ if(s.what=='ITEM')s.type=+k.slice(4);
+ if(s.what=='ENEMY'){s.type=+k;const n=[...L.starts].sort((a,b)=>Math.hypot(a[0]-s.x,a[1]-s.y)-Math.hypot(b[0]-s.x,b[1]-s.y))[0];s.facing=n?(Math.atan2(n[1]-s.y,n[0]-s.x)*180/Math.PI+360)%360:0}   // (it looks towards the nearest start)
+ if(!await place(s))return say("That's outside the level.",1);if(lv!=cur)return;
+ keep();spots.push(s);say((bad(s).length?'Added. Careful: '+bad(s).join(', ')+'.':'Added.')+floors(s),bad(s).length);pick(spots.length-1)}
+M.onpointermove=e=>{if(!drag)return;const[x,y]=at(e);
+ if(drag.i<0){if(!drag.moved&&Math.hypot(x-drag.x,y-drag.y)<=4)return;drag.moved=true;ox=drag.ox-(x-drag.x)/z;oy=drag.oy-(y-drag.y)/z}
+ else if(drag.moved||Math.hypot(x-drag.x,y-drag.y)>3){if(spots[drag.i].gone)return;if(!drag.moved){keep();drag.moved=true;delete spots[drag.i].still}spots[drag.i].x=wx(x);spots[drag.i].y=wy(y)}draw()};
+M.onpointerup=async e=>{if(e.button>0)return;const d=drag;drag=null;if(!d)return;if(d.i<0)return d.moved?0:put(d.x,d.y);const s=spots[d.i];
+ if(d.moved){if(!await place(s)){Object.assign(s,d.from);hist.pop();dirty=d.was;say("That's outside the level: put back.",1)}else{const now=key(s)&&s.late&&!comesIn(s.poly);if(now)s.late=false;say((bad(s).length?'Careful: '+bad(s).join(', ')+'.':'Moved.')+(now?' No zone for items reaches it here, so it\'s there from the start.':'')+floors(s),bad(s).length)}}pick(d.i)};
+M.addEventListener('wheel',e=>{e.preventDefault();const[x,y]=at(e),a=x/z+ox,b=y/z+oy;z=Math.min(.5,Math.max(.002,z*Math.exp(-e.deltaY*.0015)));ox=a-x/z;oy=b-y/z;draw()},{passive:false});
+function del(){const s=spots[sel];if(!s||s.gone||drag)return;if(key(s))return say("The level's own items, scenery and player starts can be moved, not deleted.",1);keep();
+ if(s.what=='OWN'){const o=own(s);Object.assign(s,{x:o.x,y:o.y,poly:o.poly,facing:o.facing,type:o.type,gone:true});delete s.still}   // (a cross stays, to put it back)
+ else spots.splice(sel,1);sel=-1;say('Deleted. Undo brings it back.');sync();look()}
+function putback(){const s=spots[sel];if(!s||!(s.what=='OWN'||key(s))||s.still||drag)return;keep();spots.splice(sel,1);sel=-1;say('Back as the level has it.');sync();look()}$('one').onclick=putback;
+$('mdel').onclick=()=>{shut();del()};$('mone').onclick=()=>{shut();putback()};
+function later(){const s=spots[sel];if(!s||foe(s)||(key(s)&&(s.still||!keyOf(s).late))||drag)return;keep();s.late=!s.late;say(!s.late?"It's there at the start.":comesIn(s.poly)?'Beams in when you step in a zone for items (blue) that reaches it.':L.polys.some(p=>p.t==ITEMS)?'Careful: no zone for items (blue) reaches it, so it never comes.':'Careful: this level has no zone for items, so it never comes.',s.late&&!comesIn(s.poly));sync()}$('late').onclick=later;$('mlate').onclick=()=>{shut();later()};
+// copy and paste: where the mouse is on the map; one of the level's own becomes one of yours
+let clip=null,mouse=null;M.addEventListener('pointermove',e=>{mouse=at(e)});M.addEventListener('pointerleave',()=>{mouse=null});
+function copy(){const s=spots[sel];if(!s||s.gone)return false;if(key(s)){say("The level's own items, scenery and player starts can be moved, not copied.",1);return false}if(s.what=='OWN'&&!L.kinds.some(k=>k.type==s.type)){say(`A ${kind(s).name} can't be copied: only the kinds in "A click places" can be added.`,1);return false}
+ clip=foe(s)?{what:'ENEMY',type:s.type,count:1,facing:s.facing}:{what:s.what,...(s.what=='ITEM'?{type:s.type}:{}),count:s.count,late:!!s.late};say('Copied. Ctrl+V puts it where the mouse is on the map.');return true}
+async function paste(){if(!clip||!L||drag)return clip?0:say('Nothing copied yet.');if(!mouse)return say('Point at a place on the map first, then press Ctrl+V.');const lv=cur,s={...clip,x:wx(mouse[0]),y:wy(mouse[1])};
+ if(!await place(s))return say("That's outside the level.",1);if(lv!=cur)return;keep();spots.push(s);say((bad(s).length?'Pasted. Careful: '+bad(s).join(', ')+'.':'Pasted.')+floors(s),bad(s).length);pick(spots.length-1)}
+$('del').onclick=del;$('fl').onclick=()=>floor('down');$('up').onclick=()=>floor('up');
+function turn8(){const s=spots[sel];if(!s||s.gone||!turns(s)||drag)return;keep();delete s.still;s.facing=(Math.round(s.facing/45)*45+45)%360;sync();look()}$('turn').onclick=turn8;
+function spin(){if(!L||!mouse||drag)return false;const n=spots.length,b=hit(...mouse),s=spots[b];if(!s||!turns(s)||s.gone){spots.length=n;return false}pick(b,true);turn8();return true}   // (R over a monster turns it)
+$('kind').onchange=()=>{add=null;$('kind').blur();sync()};
+$('alle').onclick=()=>{keep();spots=spots.filter(s=>s.what!='ENEMY');sel=-1;say('Your enemies here are deleted. Undo brings them back.');sync();look()};
+$('back').onclick=()=>{keep();spots=spots.filter(s=>s.what!='OWN'&&!key(s));locked=[];sel=-1;say("The level's own monsters, items, scenery, player starts and doors are as they were. Undo brings your changes back.");sync();look()};
+$('all').onclick=()=>{keep();spots=spots.filter(s=>s.what!='MAGAZINES');sel=-1;say("This level's magazines are deleted. Undo brings them back.");sync();look()};$('gun').onclick=()=>{add=add=='GUN'?null:'GUN';sync()};
+for(let i=1;i<9;i++)$('n').add(new Option(i,i));$('n').onchange=()=>{keep();spots[sel].count=+$('n').value;sync();look()};
+$('undo').onclick=()=>{[spots,sends,locked]=JSON.parse(hist.pop());sel=-1;dirty=true;say('');sync();look()};
+$('save').onclick=async()=>{try{const out=spots.filter(s=>!s.still);await get('/save?i='+cur,{spots:out,sends,locked});dirty=false;hist=[];$('lv').options[cur].text=`${cur+1}. ${L.name} (${out.length})`;say('Saved: in the next build.');sync()}catch(e){say(e.message,1)}};
+const K={w:[1,0],s:[-1,0],a:[0,-1],d:[0,1],ArrowUp:[1,0],ArrowDown:[-1,0]};
+addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()=='z'){e.preventDefault();if(!drag)$('undo').click();return}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()=='x'&&spots[sel]){e.preventDefault();shut();copy();del();return}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()=='c'&&spots[sel]&&!String(getSelection())){e.preventDefault();shut();copy();return}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()=='v'){e.preventDefault();shut();paste();return}
+ if(e.target.tagName=='SELECT'||e.ctrlKey||e.metaKey)return;if(e.key=='Delete'){del();return}if(e.key.toLowerCase()=='f'){floor('down');return}if(e.key.toLowerCase()=='r'){if(!spin())floor('up');return}if(e.key.toLowerCase()=='t'){turn8();return}if(e.key=='Escape'){add=null;sync();return}if(!cam)return;
+ if(e.key=='ArrowLeft'||e.key=='ArrowRight'){cam.yaw+=e.key=='ArrowLeft'?-8:8;e.preventDefault();look();return}
+ const k=K[e.key]||K[e.key.toLowerCase()];if(!k)return;e.preventDefault();const a=cam.yaw*Math.PI/180;steps[0]+=250*(k[0]*Math.cos(a)-k[1]*Math.sin(a));steps[1]+=250*(k[0]*Math.sin(a)+k[1]*Math.cos(a));look()});
+let turn=null;V.onpointerdown=e=>{V.setPointerCapture(e.pointerId);turn=[e.clientX,e.clientY]};V.onpointerup=()=>turn=null;
+V.onpointermove=e=>{if(!turn||!cam)return;const k=85/V.clientWidth;cam.yaw-=(e.clientX-turn[0])*k;cam.pitch=Math.max(-40,Math.min(40,cam.pitch+(e.clientY-turn[1])*k));turn=[e.clientX,e.clientY];look()};
+addEventListener('resize',draw);addEventListener('beforeunload',e=>{if(dirty)e.preventDefault()});
+$('lv').onchange=()=>open(+$('lv').value);
+get('/levels').then(r=>r.json()).then(a=>{a.forEach(l=>$('lv').add(new Option(`${l.i+1}. ${l.name} (${l.n})`,l.i)));open(0)}).catch(e=>say(e.message,1));
+</script></body></html>

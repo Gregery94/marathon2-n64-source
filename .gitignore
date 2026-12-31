@@ -1,0 +1,13 @@
+*.zip
+*.tar.gz
+/data-marathon-*/
+/test-roms/
+/toolchain/
+n64-port/build/
+n64-port/filesystem/
+map-screenshots/
+ares-*/
+unfloader-*/
+*.z64
+*.elf
+__pycache__/

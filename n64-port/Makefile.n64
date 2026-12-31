@@ -1,0 +1,246 @@
+# Aleph One for the Nintendo 64 — libdragon (preview branch) build
+#
+#   make -f Makefile.n64 GAME=m2      → marathon2.z64       (default)
+#   make -f Makefile.n64 GAME=inf     → marathon-infinity.z64
+#   make -f Makefile.n64 GAME=m1      → marathon.z64
+#
+# Needs N64_INST set to the libdragon toolchain. See README.md.
+
+GAME     ?= m2
+A1       := ../alephone-master/Source_Files
+BUILD_DIR = build/$(GAME)
+include $(N64_INST)/include/n64.mk
+
+ifeq ($(GAME),m1)
+  GAME_DEF  := -DN64_GAME_M1
+  ROM_NAME  := marathon
+  ROM_TITLE := "Marathon"
+  DATA_DIR  := ../data-marathon-master
+else ifeq ($(GAME),inf)
+  GAME_DEF  := -DN64_GAME_INF
+  ROM_NAME  := marathon-infinity
+  ROM_TITLE := "Marathon Infinity"
+  DATA_DIR  := ../data-marathon-infinity-master
+else
+  GAME_DEF  := -DN64_GAME_M2
+  ROM_NAME  := marathon2
+  ROM_TITLE := "Marathon 2"
+  DATA_DIR  := ../data-marathon-2-master
+endif
+# the map file, as tools/make_filesystem.sh copies it: Marathon 1's has another name
+MAP_FILE := $(if $(filter m1,$(GAME)),Map.scen,Map.sceA)
+
+# ---------------------------------------------------------------- sources
+# Lua/ is replaced by src/lua_n64.cpp (saves ~2.5 MB of RAM); its headers are still used.
+A1_DIRS := CSeries Files GameWorld Input Misc ModelView Network \
+           RenderMain RenderOther Sound Videos XML
+BOOST    := ../boost_1_93_0
+
+# Replaced by files in src/ or not usable on the N64
+A1_EXCLUDE := \
+  $(A1)/CSeries/cspaths_sdl.cpp \
+  $(A1)/Files/SDL_rwops_zzip.c \
+  $(A1)/Misc/steamshim_child.cpp \
+  $(A1)/Misc/thread_priority_sdl_posix.cpp \
+  $(A1)/Misc/thread_priority_sdl_win32.cpp \
+  $(A1)/Misc/thread_priority_sdl_macosx.cpp \
+  $(A1)/Misc/ScenarioChooser.cpp \
+  $(A1)/Files/WadImageCache.cpp \
+  $(A1)/Misc/sdl_dialogs.cpp $(A1)/Misc/sdl_widgets.cpp \
+  $(A1)/Misc/Console.cpp \
+  $(A1)/XML/Plugins.cpp \
+  $(A1)/Misc/Logging.cpp $(A1)/RenderMain/SW_Texture_Extras.cpp \
+  $(A1)/Files/SDL_rwops_ostream.cpp \
+  $(A1)/GameWorld/interpolated_world.cpp \
+  $(A1)/Network/network_dummy.cpp \
+  $(addprefix $(A1)/Network/, NetworkInterface.cpp Pinger.cpp SSLP_limited.cpp ConnectPool.cpp \
+      HTTP.cpp PortForward.cpp Update.cpp network_star_hub.cpp network_star_spoke.cpp \
+      StarGameProtocol.cpp network_udp.cpp network_dialogs.cpp network_dialog_widgets_sdl.cpp \
+      network.cpp network_messages.cpp)
+
+A1_SRC := $(filter-out $(A1_EXCLUDE), \
+            $(foreach d,$(A1_DIRS),$(wildcard $(A1)/$(d)/*.cpp) $(wildcard $(A1)/$(d)/*.c)) \
+            $(A1)/shell.cpp $(A1)/shell_misc.cpp $(A1)/shell_options.cpp $(A1)/main.cpp)
+
+PORT_SRC := sdl2-n64/src/sdl_n64.c sdl2-n64/src/ttf_n64.c al-n64/src/al_n64.c \
+            $(wildcard src/*.cpp) $(wildcard src/*.c)
+PORT_SRC := $(sort $(PORT_SRC))
+
+# Boost.Filesystem is the one compiled Boost library Aleph One needs.
+# (path.cpp: a copy without std::locale, tools/boost_path_n64.py: path_n64.cpp below)
+BOOST_FS_SRC := $(addprefix $(BOOST)/libs/filesystem/src/, path_traits.cpp exception.cpp \
+                portability.cpp codecvt_error_category.cpp unique_path.cpp directory.cpp operations.cpp)
+
+OBJS := $(patsubst $(A1)/%,$(BUILD_DIR)/a1/%.o,$(A1_SRC)) \
+        $(patsubst $(BOOST)/libs/filesystem/src/%,$(BUILD_DIR)/boostfs/%.o,$(BOOST_FS_SRC)) \
+        $(BUILD_DIR)/boostfs/path_n64.cpp.o \
+        $(patsubst %,$(BUILD_DIR)/port/%.o,$(PORT_SRC)) \
+        $(BUILD_DIR)/src/rsp_marathon.o   # our RSP overlay (n64.mk's rule for rsp*.S; src/rsp_surface_n64.c loads it)
+
+# ---------------------------------------------------------------- flags
+INCLUDES := -Iinclude -Isdl2-n64/include -Isdl2-n64/include/SDL2 -Ial-n64/include -isystem $(BOOST) \
+            $(foreach d,$(A1_DIRS),-I$(A1)/$(d)) -I$(A1) \
+            -I$(A1)/TCPMess -I$(A1)/Network/Metaserver -I$(A1)/Lua
+
+DEFS := $(EXTRA_DEFS) $(GAME_DEF) -DHAVE_CONFIG_H -DSDL -DA1_N64 -DN64_SD_SAVES \
+        -DBOOST_DISABLE_THREADS -DBOOST_SYSTEM_DISABLE_THREADS -DBOOST_SP_DISABLE_THREADS
+
+# 1 = the RDP (graphics chip) draws the 3D view; 0 = Aleph One's CPU renderer
+N64_RDP ?= 1
+ifeq ($(N64_RDP),1)
+DEFS += -DN64_RDP
+endif
+
+# 1 = draw the 3D view at half resolution (160x120) and double it (faster, but blocky)
+N64_LOWRES ?= 0
+ifeq ($(N64_LOWRES),1)
+DEFS += -DN64_LOWRES
+endif
+
+# 1 = invulnerable player, and monsters die in one hit (testing aid)
+N64_CHEATS ?= 0
+ifeq ($(N64_CHEATS),1)
+DEFS += -DN64_CHEATS
+endif
+
+# 1 = start a new game at boot, skipping the intro and main menu (testing aid)
+N64_AUTOSTART ?= 0
+ifeq ($(N64_AUTOSTART),1)
+DEFS += -DN64_AUTOSTART
+endif
+
+# 1 = Marathon 2 offers New Game+ (once it's been finished, or with the code). 0 for now: a release
+# goes out without it until it's been played more (the user's wish). It only decides whether the
+# menu offers it: the rest is the same in both ROMs, so what's tested in one counts for the other
+NEW_GAME_PLUS ?= 0
+ifeq ($(NEW_GAME_PLUS),1)
+DEFS += -DN64_NEW_GAME_PLUS
+endif
+# the ROM to give out: no BETA RELEASE in the options
+RELEASE ?= 0
+ifeq ($(RELEASE),1)
+DEFS += -DN64_RELEASE
+endif
+
+# libdragon's n64.mk fills every local variable with a pattern on each call
+# (-ftrivial-auto-var-init=pattern, a debugging aid): the renderer's large
+# local structures (polygons, corner lists) were memset on every wall, floor
+# and sprite, ~3% of the CPU. Off for the game's own code.
+N64_CFLAGS   += -ftrivial-auto-var-init=uninitialized
+N64_CXXFLAGS += -ftrivial-auto-var-init=uninitialized
+# (libdragon's asserts say which file they're in: without the builder's own folders)
+N64_CFLAGS   += -fmacro-prefix-map=$(N64_INST)/=
+N64_CXXFLAGS += -fmacro-prefix-map=$(N64_INST)/=
+N64_CFLAGS   += $(INCLUDES) $(DEFS) -Os -Wno-error
+N64_CXXFLAGS += $(INCLUDES) $(DEFS) -include n64_compat.h -Os -std=gnu++17 -fexceptions -frtti -Wno-error \
+                -Wno-deprecated-declarations
+# Aleph One assumes int32_t is int, as on every desktop ABI. In libdragon's
+# o64/long32 ABI it is long (same size). Make it int for Aleph One's code only;
+# its calls into libdragon go through C, where int and long of equal size match.
+A1_INTFLAGS := -U__INT32_TYPE__ -D__INT32_TYPE__=int -U__UINT32_TYPE__ -D'__UINT32_TYPE__=unsigned int'
+
+N64_ROM_TITLE = $(ROM_TITLE)
+# Sprites come pre-halved in the shapes file (tools/prehalve_shapes.py)
+DEFS += -DN64_PREHALVED_SPRITES
+N64_ROM_SAVETYPE = flashram   # 128 KB: the saved game (src/save_n64.c)
+
+# ---------------------------------------------------------------- rules
+all: $(ROM_NAME).z64
+
+# The renderer's inner loops (texture mapping) and the SDL layer's blits run
+# for every pixel: optimise those for speed rather than size.
+# (-O2 packs neighbouring stores together ("SLP"): longer code, slower on this small a cache)
+$(BUILD_DIR)/a1/RenderMain/%: N64_CXXFLAGS += -O2 -fno-tree-vectorize -fno-tree-slp-vectorize
+$(BUILD_DIR)/a1/GameWorld/%: N64_CXXFLAGS += -O2 -fno-tree-vectorize -fno-tree-slp-vectorize	# monsters, physics, projectiles: run every tick
+# No C++ exceptions pass through the renderer, the game world or the screen
+# code (none are thrown or caught there; MML parsing, files and sound, which
+# do use them, are elsewhere): built without exception unwind tables, which
+# on the N64 sit in RAM with the code. (An exception that did reach one of
+# these frames would end the game at the crash screen, as an uncaught one
+# does anyway.)
+NO_EH := -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables
+# (these do throw or catch, or include headers that do: kept as they were)
+EH_KEEP := ImageLoader_Shared HUDRenderer_Lua motion_sensor screen
+NO_EH_FOR = $(if $(filter $(EH_KEEP),$(basename $(basename $(notdir $@)))),,$(NO_EH))
+$(BUILD_DIR)/a1/RenderMain/%: N64_CXXFLAGS += $(NO_EH_FOR)
+$(BUILD_DIR)/a1/GameWorld/%: N64_CXXFLAGS += $(NO_EH_FOR)
+$(BUILD_DIR)/a1/RenderOther/%: N64_CXXFLAGS += $(NO_EH_FOR)
+$(BUILD_DIR)/port/sdl2-n64/%: N64_CFLAGS += -O2
+
+$(BUILD_DIR)/a1/%.cpp.o: $(A1)/%.cpp
+	@mkdir -p $(dir $@)
+	@echo "    [CXX] $<"
+	$(N64_CXX) -c $(N64_CXXFLAGS) $(A1_INTFLAGS) -MMD -o $@ $<
+
+$(BUILD_DIR)/a1/%.c.o: $(A1)/%.c
+	@mkdir -p $(dir $@)
+	@echo "    [CC] $<"
+	$(N64_CC) -c $(N64_CFLAGS) $(A1_INTFLAGS) -MMD -o $@ $<
+
+$(BUILD_DIR)/boostfs/path_n64.cpp: $(BOOST)/libs/filesystem/src/path.cpp tools/boost_path_n64.py
+	@mkdir -p $(dir $@)
+	python3 tools/boost_path_n64.py $< $@
+$(BUILD_DIR)/boostfs/path_n64.cpp.o: $(BUILD_DIR)/boostfs/path_n64.cpp
+	@mkdir -p $(dir $@)
+	@echo "    [CXX] $<"
+	$(N64_CXX) -c $(N64_CXXFLAGS) $(A1_INTFLAGS) -I$(BOOST)/libs/filesystem/src -DBOOST_FILESYSTEM_SOURCE -DBOOST_FILESYSTEM_SINGLE_THREADED -MMD -o $@ $<
+
+$(BUILD_DIR)/boostfs/%.cpp.o: $(BOOST)/libs/filesystem/src/%.cpp
+	@mkdir -p $(dir $@)
+	@echo "    [CXX] $<"
+	$(N64_CXX) -c $(N64_CXXFLAGS) $(A1_INTFLAGS) -DBOOST_FILESYSTEM_SOURCE -DBOOST_FILESYSTEM_SINGLE_THREADED -MMD -o $@ $<
+
+$(BUILD_DIR)/port/%.cpp.o: %.cpp
+	@mkdir -p $(dir $@)
+	@echo "    [CXX] $<"
+	$(N64_CXX) -c $(N64_CXXFLAGS) $(A1_INTFLAGS) -MMD -o $@ $<
+
+$(BUILD_DIR)/port/%.c.o: %.c
+	@mkdir -p $(dir $@)
+	@echo "    [CC] $<"
+	$(N64_CC) -c $(N64_CFLAGS) -MMD -o $@ $<
+
+# (Infinity has Marathon 2's HUD)
+HUD_ART := $(if $(filter inf,$(GAME)),m2,$(GAME))
+# The maps' pictures have spaces in their names, so make can't list them; and the
+# folder's own date doesn't change when one is replaced. So look for newer ones here.
+NEW_PICTURES := $(shell find src/images/$(GAME) -maxdepth 1 -name '*.png' -newer filesystem/$(GAME)/.stamp 2>/dev/null | head -1)
+.PHONY: new-pictures
+new-pictures:
+
+# Game data → ROM filesystem (tools/make_filesystem.sh prepares filesystem/$(GAME))
+filesystem/$(GAME)/.stamp: tools/make_filesystem.sh tools/m1_shapes.py tools/m1_sounds.py tools/bake_smg.py tools/bake_maps.py tools/bake_fonts.py tools/gothic.py $(wildcard src/fonts/bank-gothic/*) tools/prehalve_shapes.py tools/bake_chapters.py tools/bake_terminals.py tools/bake_sprites.py tools/prehalve_sounds.py tools/map_resources.py tools/bake_menu.py tools/bake_hud.py tools/bake_fog.py $(wildcard src/images/$(HUD_ART)/health/*.png) $(wildcard src/images/$(HUD_ART)/hud/*.png) $(wildcard src/images/$(GAME)/menu/*.png) $(wildcard src/images/Bungie.png) $(wildcard src/images/bungie_large.png) $(wildcard src/images/Space_new.png) $(wildcard src/images/Space_large.png) $(wildcard src/images/Phor.png) $(wildcard src/images/$(GAME)) $(if $(NEW_PICTURES),new-pictures) src/models/marathon.obj src/text/bungiecredits.txt ../alephone-master/AUTHORS src/text/n64portcredits.txt src/text/survivalcredits.txt $(wildcard src/XBLA_Survival_2.1.zip)
+	sh tools/make_filesystem.sh $(GAME) $(DATA_DIR)
+
+# the biggest level's map counts (4 MB mode: tools/map_max.py)
+filesystem/$(GAME)/MapMax.n64: filesystem/$(GAME)/.stamp tools/map_max.py
+	python3 tools/map_max.py filesystem/$(GAME)/$(MAP_FILE) $@
+
+$(BUILD_DIR)/$(ROM_NAME).dfs: filesystem/$(GAME)/.stamp filesystem/$(GAME)/MapMax.n64
+	@mkdir -p $(dir $@)
+	$(N64_MKDFS) $@ filesystem/$(GAME)
+
+$(BUILD_DIR)/$(ROM_NAME).elf: CC=$(N64_CC)
+$(BUILD_DIR)/$(ROM_NAME).elf: CXX=$(N64_CXX)
+$(BUILD_DIR)/$(ROM_NAME).elf: LD=$(N64_LD)
+# --wrap: the allocation tracker in src/memtrack_n64.c; the crash screen's controller reading (sdl_n64.c)
+$(BUILD_DIR)/$(ROM_NAME).elf: LDFLAGS=$(patsubst -Tn64.ld,-T$(BUILD_DIR)/n64_layout.ld,$(N64_LDFLAGS)) --wrap=malloc --wrap=calloc --wrap=realloc --wrap=memalign --wrap=free --wrap=gettimeofday --wrap=memset --wrap=joypad_read_n64_inputs
+$(BUILD_DIR)/$(ROM_NAME).elf: $(OBJS) $(BUILD_DIR)/n64_layout.ld
+# NEW_GAME_PLUS or RELEASE changed since the last build: the two files that ask about them are compiled again
+$(BUILD_DIR)/port/sdl2-n64/src/sdl_n64.c.o $(BUILD_DIR)/port/src/menu_n64.cpp.o: $(BUILD_DIR)/new_game_plus
+$(BUILD_DIR)/new_game_plus: new-game-plus
+	@mkdir -p $(dir $@)
+	@echo $(NEW_GAME_PLUS) $(RELEASE) | cmp -s - $@ || echo $(NEW_GAME_PLUS) $(RELEASE) > $@
+.PHONY: new-game-plus
+new-game-plus:
+# the busy code and small variables in the order found for the CPU's caches
+$(BUILD_DIR)/n64_layout.ld: tools/code_layout.py tools/layout_code.txt tools/layout_data.txt $(N64_LIBDIR)/n64.ld
+	@mkdir -p $(dir $@)
+	python3 tools/code_layout.py script $(N64_LIBDIR)/n64.ld $@
+$(ROM_NAME).z64: $(BUILD_DIR)/$(ROM_NAME).dfs
+
+clean:
+	rm -rf build *.z64
+
+-include $(OBJS:.o=.d)
+.PHONY: all clean
