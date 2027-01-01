@@ -14,7 +14,7 @@ The code was written with AI help. There's no AI-generated art.
 
 ## Download
 
-The finished ROM is on this repository's **Releases** page: `marathon2-n64.z64`. It's free; if you paid for it, you were cheated.
+The finished ROM is on this repository's **Releases** page: `Marathon.2.Durandal.z64`. It's free; if you paid for it, you were cheated.
 
 - On a console: copy it to a flash cartridge and set its save type to FlashRAM (128 KB) if the cartridge doesn't by itself. No Expansion Pak needed.
 - In an emulator: [Ares](https://ares-emu.net) with Homebrew Mode on. Others haven't been tested.
